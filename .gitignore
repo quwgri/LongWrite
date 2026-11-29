@@ -1,0 +1,8 @@
+*.keystore
+*.jks
+out/
+classes.dex
+app-unsigned.apk
+app-aligned.apk
+android.jar
+private/
