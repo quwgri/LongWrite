@@ -37,6 +37,7 @@ import android.text.TextWatcher;
 import android.text.style.BackgroundColorSpan;
 import android.util.TypedValue;
 import android.view.ActionMode;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.Menu;
@@ -78,6 +79,16 @@ public class MainActivity extends Activity {
     static final String[] RIGHT_SYM = {"7 8 9 0 - —", "; ' _ € $ BKSP", "/ < > № , ENTER", "SPACE*3 . - \""};
     static final String[] LEFT_SYM2 = {"← → ↑ ↓ ⇒ ™", "© ® PAGE ° ± §", "„ “ ” ‘ ’ •", "ABC GEAR LANG SPACE*3"};
     static final String[] RIGHT_SYM2 = {"[ ] { } = ≠", "| ~ ^ ` % BKSP", "× ÷ ≤ ≥ ≈ ENTER", "SPACE*3 . - \""};
+    static final HashMap<String, String> DIGITS = new HashMap<String, String>();
+
+    static {
+        String[] ru = {"й", "ц", "у", "к", "н", "г", "ш", "щ", "з", "х"};
+        String[] rd = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
+        for (int i = 0; i < ru.length; i++) DIGITS.put(ru[i], rd[i]);
+        String en = "qwertyuiop";
+        for (int i = 0; i < en.length(); i++) DIGITS.put(String.valueOf(en.charAt(i)), String.valueOf((i + 1) % 10));
+    }
+
     static final String[] POP = {"…", ":", ";", "!", "?", "«", "»", "(", ")", "%", "/", "\\", "—", "_", "#"};
     static final String[] LEFT_EN = {"q w e r t :", "a s d f g ;", "SHIFT z x c v b", "SYM GEAR LANG SPACE*3"};
     static final String[] RIGHT_EN = {"y u i o p '", "h j k l @ BKSP", "n m ! ? , ENTER", "SPACE*3 . - \""};
@@ -115,7 +126,7 @@ public class MainActivity extends Activity {
     boolean blink = true;
     SteadyEditText sed;
     ArrayList<SteadyEditText> steadyList = new ArrayList<SteadyEditText>();
-    Drawable origCursor;
+    boolean blinkAtCreate = true;
 
     SharedPreferences sp;
     Handler handler = new Handler(Looper.getMainLooper());
@@ -233,7 +244,8 @@ public class MainActivity extends Activity {
         initPalette();
         buildUi();
         loadAuto();
-        loadBaseline();
+        computeDirtyAtStart();
+        new File(getFilesDir(), "scratch.txt").delete();
         String curU = sp.getString("uri", null);
         if (curU != null) {
             boolean known = false;
@@ -466,9 +478,9 @@ public class MainActivity extends Activity {
     }
 
     void buildEditor() {
-        sed = new SteadyEditText(this);
+        blinkAtCreate = blink;
+        sed = new SteadyEditText(cursorCtx());
         editor = sed;
-        origCursor = sed.getTextCursorDrawable();
         steadyList.add(sed);
         editor.setBackground(null);
         editor.setTextColor(cInk);
@@ -484,9 +496,20 @@ public class MainActivity extends Activity {
         center.addView(editor, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         editor.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                if (histOff || inUndo) return;
+                long now = SystemClock.uptimeMillis();
+                int kind = after > count ? 1 : (after < count ? 2 : 3);
+                if (undoStack.isEmpty() || now - lastEditT > 1200 || kind != lastKind || count > 1 || after > 1) {
+                    pushUndo(s.toString(), editor.getSelectionStart(), editor.getSelectionEnd());
+                }
+                if (!redoStack.isEmpty()) redoStack.clear();
+                lastEditT = now;
+                lastKind = kind;
+            }
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
             public void afterTextChanged(Editable e) {
+                if (!histOff) dirty = true;
                 handler.removeCallbacks(saver);
                 handler.postDelayed(saver, 1000);
                 if (paraOn && paraDp > 0 && paraSpan != null && e.length() > 0 && e.getSpanStart(paraSpan) < 0) {
@@ -521,6 +544,10 @@ public class MainActivity extends Activity {
 
         ActionMode.Callback cb = new ActionMode.Callback() {
             public boolean onCreateActionMode(ActionMode m, Menu menu) {
+                menu.add(0, 903, 2, t("Отменить", "Undo"));
+                menu.add(0, 904, 3, t("Повторить", "Redo"));
+                menu.add(0, 905, 20, t("Выделить до начала", "Select to start"));
+                menu.add(0, 906, 21, t("Выделить до конца", "Select to end"));
                 menu.add(0, 901, 100, t("Найти", "Find"));
                 menu.add(0, 902, 101, t("Заменить", "Replace"));
                 return true;
@@ -532,14 +559,45 @@ public class MainActivity extends Activity {
                     int id = menu.getItem(i).getItemId();
                     if (id != android.R.id.cut && id != android.R.id.copy && id != android.R.id.paste
                             && id != android.R.id.pasteAsPlainText && id != android.R.id.selectAll
-                            && id != 901 && id != 902) {
+                            && id != 901 && id != 902 && id != 903 && id != 904 && id != 905 && id != 906) {
                         menu.removeItem(id);
                         changed = true;
                     }
                 }
-                return changed;
+                MenuItem un = menu.findItem(903);
+                if (un != null) un.setVisible(!undoStack.isEmpty());
+                MenuItem re = menu.findItem(904);
+                if (re != null) re.setVisible(!redoStack.isEmpty());
+                int selA = Math.min(editor.getSelectionStart(), editor.getSelectionEnd());
+                int selB = Math.max(editor.getSelectionStart(), editor.getSelectionEnd());
+                MenuItem ts = menu.findItem(905);
+                if (ts != null) ts.setVisible(selA > 0);
+                MenuItem te = menu.findItem(906);
+                if (te != null) te.setVisible(selB >= 0 && selB < editor.getText().length());
+                return true;
             }
             public boolean onActionItemClicked(ActionMode m, MenuItem it) {
+                if (it.getItemId() == 905 || it.getItemId() == 906) {
+                    int a = Math.min(editor.getSelectionStart(), editor.getSelectionEnd());
+                    int b = Math.max(editor.getSelectionStart(), editor.getSelectionEnd());
+                    int n = editor.getText().length();
+                    if (it.getItemId() == 905) {
+                        if (b > 0) editor.setSelection(0, b);
+                    } else {
+                        if (a < n) editor.setSelection(a, n);
+                    }
+                    return true;
+                }
+                if (it.getItemId() == 903) {
+                    undo();
+                    m.finish();
+                    return true;
+                }
+                if (it.getItemId() == 904) {
+                    redo();
+                    m.finish();
+                    return true;
+                }
                 if (it.getItemId() == 901 || it.getItemId() == 902) {
                     openFind(it.getItemId() == 902);
                     m.finish();
@@ -554,7 +612,7 @@ public class MainActivity extends Activity {
     }
 
     EditText smallField(String hint) {
-        final SteadyEditText f = new SteadyEditText(this);
+        final SteadyEditText f = new SteadyEditText(cursorCtx());
         steadyList.add(f);
         f.setHint(hint);
         f.setSingleLine(true);
@@ -707,7 +765,7 @@ public class MainActivity extends Activity {
             public void onCheckedChanged(CompoundButton b, boolean c) { paraOn = c; savePrefs(); applyParaSpacing(); }
         });
         addCheck(p, t("Мигающий курсор", "Blinking cursor"), blink, new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton b, boolean c) { blink = c; savePrefs(); applyCursor(); }
+            public void onCheckedChanged(CompoundButton b, boolean c) { blink = c; savePrefs(); cursorModeChanged(); }
         });
         addCheck(p, t("«--» превращать в тире «—»", "Turn «--» into a dash «—»"), dashAuto, new CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton b, boolean c) { dashAuto = c; savePrefs(); }
@@ -846,17 +904,23 @@ public class MainActivity extends Activity {
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
+    android.content.Context cursorCtx() {
+        if (blink) return this;
+        int id = getResources().getIdentifier("SteadyCursor", "style", getPackageName());
+        return id != 0 ? new ContextThemeWrapper(this, id) : this;
+    }
+
     void applyCursor() {
         for (SteadyEditText f : steadyList) {
-            try {
-                GradientDrawable g = new GradientDrawable();
-                g.setColor(blink ? cAcc : 0x00000000);
-                g.setSize(dp(2), dp(20));
-                f.setTextCursorDrawable(g);
-                f.steady = !blink;
-                f.invalidate();
-            } catch (Throwable x) {
-            }
+            f.steady = !blink;
+            f.invalidate();
+        }
+    }
+
+    void cursorModeChanged() {
+        if (blink != blinkAtCreate) {
+            saveAuto();
+            recreate();
         }
     }
 
@@ -921,6 +985,7 @@ public class MainActivity extends Activity {
         if (cbCase != null) cbCase.setChecked(false);
         rebuildSettings();
         toggleSettings();
+        cursorModeChanged();
     }
 
     void rebuildSettings() {
@@ -1009,7 +1074,9 @@ public class MainActivity extends Activity {
         String cur = editor.getText().toString();
         mS = -1;
         mE = -1;
+        histOff = true;
         setEditorText(cur);
+        histOff = false;
         int n = editor.getText().length();
         editor.setSelection(Math.min(a, n), Math.min(b, n));
         editor.scrollTo(0, sy);
@@ -1199,6 +1266,23 @@ public class MainActivity extends Activity {
                 }
             };
             handler.postDelayed(p.lp, hold);
+        } else if (DIGITS.containsKey(id)) {
+            final String dg = DIGITS.get(id);
+            p.lp = new Runnable() {
+                public void run() {
+                    p.lp = null;
+                    EditText t = target;
+                    if (t.getSelectionStart() == p.endPos && t.getSelectionEnd() == p.endPos && p.endPos > 0) {
+                        Editable e = t.getText();
+                        if (e.charAt(p.endPos - 1) == p.ch.charAt(0)) {
+                            e.replace(p.endPos - 1, p.endPos, dg);
+                            t.setSelection(p.endPos);
+                            feedback(p.view, HapticFeedbackConstants.LONG_PRESS);
+                        }
+                    }
+                }
+            };
+            handler.postDelayed(p.lp, hold);
         } else if (id.equals(".")) {
             p.lp = new Runnable() {
                 public void run() {
@@ -1376,11 +1460,12 @@ public class MainActivity extends Activity {
                 p.setTextScaleX(k.id.equals("LANG") ? 0.85f : 1f);
                 float y = k.r.centerY() - (p.descent() + p.ascent()) / 2f;
                 c.drawText(label, k.r.centerX(), y, p);
-                if (k.id.equals("е")) {
+                String hint = k.id.equals("е") ? (up ? "Ё" : "ё") : DIGITS.get(k.id);
+                if (hint != null) {
                     p.setColor(cDim);
                     p.setTextSize(base * 0.55f);
                     p.setTextAlign(Paint.Align.RIGHT);
-                    c.drawText(up ? "Ё" : "ё", k.r.right - dp(4), k.r.top + base * 0.6f, p);
+                    c.drawText(hint, k.r.right - dp(4), k.r.top + base * 0.6f, p);
                 }
             }
         }
@@ -1536,6 +1621,7 @@ public class MainActivity extends Activity {
             super.onSelectionChanged(a, b);
             invalidate();
         }
+
 
         @Override
         protected void onDraw(Canvas c) {
@@ -1803,7 +1889,9 @@ public class MainActivity extends Activity {
                 } finally {
                     in.close();
                 }
+                histOff = true;
                 setEditorText(s);
+                histOff = false;
                 editor.setSelection(editor.getText().length());
             }
         } catch (Exception e) {
@@ -1874,7 +1962,7 @@ public class MainActivity extends Activity {
             }
             String dn = displayName(u);
             toast(t("Сохранено", "Saved") + (dn != null ? ": " + dn : "") + " (" + sizeStr(data.length) + ")");
-            baseline = editor.getText().toString();
+            dirty = false;
             return true;
         } catch (Exception e) {
             toast(t("Не удалось записать файл", "Could not write the file"));
@@ -1931,7 +2019,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int rq, int rc, Intent data) {
         super.onActivityResult(rq, rc, data);
-        if (rc != RESULT_OK || data == null || data.getData() == null) return;
+        if (rc != RESULT_OK || data == null || data.getData() == null) {
+            afterSave = null;
+            return;
+        }
         final Uri u = data.getData();
         try {
             getContentResolver().takePersistableUriPermission(u,
@@ -1943,13 +2034,18 @@ public class MainActivity extends Activity {
             }
         }
         if (rq == RQ_SAVE) {
-            boolean wasScratch = sp.getString("uri", null) == null;
             if (writeUri(u, pendingFmt)) {
                 saveFmt = pendingFmt;
                 rememberName(u);
                 addRecent(u);
-                if (wasScratch) deleteScratch();
                 sp.edit().putString("uri", u.toString()).putString("fmt", saveFmt).apply();
+                if (afterSave != null) {
+                    Runnable r = afterSave;
+                    afterSave = null;
+                    r.run();
+                }
+            } else {
+                afterSave = null;
             }
         } else if (rq == RQ_OPEN) {
             openUri(u);
@@ -1968,20 +2064,14 @@ public class MainActivity extends Activity {
     }
 
     void confirmClear() {
-        String msg = t("Очистить весь текст?", "Clear all text?");
-        if (sp.getString("uri", null) != null && scratchExists()) {
-            msg += "\n\n" + t("Несохранённый черновик будет заменён пустым текстом.",
-                    "The unsaved draft will be replaced by empty text.");
-        }
         new AlertDialog.Builder(this)
-                .setMessage(msg)
+                .setMessage(t("Очистить весь текст? Это можно отменить командой «Отменить» в меню по долгому нажатию.",
+                        "Clear all text? You can undo this with the Undo command in the long-press menu."))
                 .setPositiveButton(t("Очистить", "Clear"), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         clearHl();
                         setEditorText("");
                         sp.edit().remove("uri").apply();
-                        baseline = null;
-                        deleteScratch();
                     }
                 })
                 .setNegativeButton(t("Отмена", "Cancel"), null).show();
@@ -2093,7 +2183,26 @@ public class MainActivity extends Activity {
 
     static final int MAX_RECENT = 12;
     ArrayList<String[]> recent = new ArrayList<String[]>();
-    String baseline = null;
+    Runnable afterSave = null;
+
+    class Snap {
+        String t;
+        int a, b;
+
+        Snap(String t, int a, int b) {
+            this.t = t;
+            this.a = a;
+            this.b = b;
+        }
+    }
+
+    static final int MAX_UNDO = 50;
+    static final long MAX_UNDO_CHARS = 2000000L;
+    ArrayList<Snap> undoStack = new ArrayList<Snap>();
+    ArrayList<Snap> redoStack = new ArrayList<Snap>();
+    long histChars = 0, lastEditT = 0;
+    int lastKind = 0;
+    boolean histOff = false, inUndo = false, dirty = false;
 
     void loadRecent() {
         recent.clear();
@@ -2144,124 +2253,118 @@ public class MainActivity extends Activity {
         saveRecent();
     }
 
-    File scratchFile() {
-        return new File(getFilesDir(), "scratch.txt");
-    }
-
-    boolean scratchExists() {
-        File f = scratchFile();
-        return f.exists() && f.length() > 0;
-    }
-
-    void deleteScratch() {
-        scratchFile().delete();
-    }
-
-    void writeScratch(String s) {
-        try {
-            if (s.length() == 0) {
-                deleteScratch();
-                return;
-            }
-            FileOutputStream o = new FileOutputStream(scratchFile());
-            try {
-                o.write(s.getBytes("UTF-8"));
-            } finally {
-                o.close();
-            }
-        } catch (Exception e) {
-        }
-    }
-
-    void loadBaseline() {
+    void computeDirtyAtStart() {
+        dirty = false;
         String u = sp.getString("uri", null);
-        baseline = null;
         if (u == null) return;
+        String fileText = readUri(Uri.parse(u));
+        dirty = fileText == null || !fileText.equals(editor.getText().toString());
+    }
+
+    String readUri(Uri u) {
         try {
-            InputStream in = getContentResolver().openInputStream(Uri.parse(u));
+            InputStream in = getContentResolver().openInputStream(u);
             try {
-                baseline = readAll(in);
+                return readAll(in);
             } finally {
                 in.close();
             }
         } catch (Exception e) {
-            baseline = null;
+            return null;
         }
     }
 
-    boolean commitCurrent() {
-        String cur = editor.getText().toString();
+    boolean hasUnsaved() {
         String u = sp.getString("uri", null);
-        if (u == null) {
-            writeScratch(cur);
-            return true;
+        if (u == null) return editor.getText().length() > 0;
+        return dirty;
+    }
+
+    void confirmLeave(final Runnable proceed) {
+        if (!hasUnsaved()) {
+            proceed.run();
+            return;
         }
-        if (baseline != null && cur.equals(baseline)) return true;
-        return writeUri(Uri.parse(u), saveFmt);
+        final String u = sp.getString("uri", null);
+        String msg;
+        if (u == null) {
+            msg = t("Текст не сохранён в файл. Сохранить его перед переходом?",
+                    "The text is not saved to a file. Save it before switching?");
+        } else {
+            String nm = displayName(Uri.parse(u));
+            if (nm == null) nm = "…";
+            msg = t("В файле «" + nm + "» есть несохранённые изменения. Сохранить их перед переходом?",
+                    "The file \"" + nm + "\" has unsaved changes. Save them before switching?");
+        }
+        new AlertDialog.Builder(this)
+                .setMessage(msg)
+                .setPositiveButton(t("Сохранить", "Save"), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (u == null) {
+                            afterSave = proceed;
+                            saveAs("txt");
+                        } else if (writeUri(Uri.parse(u), saveFmt)) {
+                            proceed.run();
+                        }
+                    }
+                })
+                .setNegativeButton(t("Не сохранять", "Don't save"), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { proceed.run(); }
+                })
+                .setNeutralButton(t("Отмена", "Cancel"), null)
+                .show();
     }
 
     void loadDoc(Uri u, String s) {
         clearHl();
+        histOff = true;
         setEditorText(s);
+        histOff = false;
+        clearHistory();
         editor.setSelection(0);
         editor.scrollTo(0, 0);
         saveFmt = "txt";
-        baseline = s;
+        dirty = false;
+        findPos = -1;
         sp.edit().putString("uri", u.toString()).putString("fmt", "txt").apply();
         rememberName(u);
         addRecent(u);
     }
 
-    void openUri(Uri u) {
-        if (!commitCurrent()) return;
-        String s;
-        try {
-            InputStream in = getContentResolver().openInputStream(u);
-            try {
-                s = readAll(in);
-            } finally {
-                in.close();
-            }
-        } catch (Exception e) {
+    void newDraft() {
+        clearHl();
+        histOff = true;
+        setEditorText("");
+        histOff = false;
+        clearHistory();
+        editor.setSelection(0);
+        editor.scrollTo(0, 0);
+        saveFmt = "txt";
+        dirty = false;
+        findPos = -1;
+        sp.edit().remove("uri").apply();
+    }
+
+    void openUri(final Uri u) {
+        final String s = readUri(u);
+        if (s == null) {
             toast(t("Не удалось открыть файл: возможно, он удалён или недоступен.",
                     "Could not open the file: it may be deleted or unavailable."));
             removeRecent(u);
             return;
         }
-        loadDoc(u, s);
-    }
-
-    void switchToScratch() {
-        if (sp.getString("uri", null) == null) return;
-        if (!commitCurrent()) return;
-        String s = "";
-        try {
-            File f = scratchFile();
-            if (f.exists()) {
-                FileInputStream in = new FileInputStream(f);
-                try {
-                    s = readAll(in);
-                } finally {
-                    in.close();
-                }
+        confirmLeave(new Runnable() {
+            public void run() {
+                loadDoc(u, s);
             }
-        } catch (Exception e) {
-        }
-        clearHl();
-        setEditorText(s);
-        editor.setSelection(0);
-        editor.scrollTo(0, 0);
-        sp.edit().remove("uri").apply();
-        baseline = null;
+        });
     }
 
     void showRecentMenu() {
         PopupMenu pm = new PopupMenu(this, bRecent);
         Menu m = pm.getMenu();
         String curUri = sp.getString("uri", null);
-        if (curUri == null || scratchExists()) {
-            m.add(0, 1000, 0, (curUri == null ? "✓ " : "") + t("Черновик (не сохранён в файл)", "Draft (not saved to a file)"));
-        }
+        m.add(0, 1000, 0, (curUri == null ? "✓ " : "") + t("[черновик]", "[draft]"));
         for (int i = 0; i < recent.size(); i++) {
             String[] r = recent.get(i);
             m.add(0, 2000 + i, 1 + i, (r[0].equals(curUri) ? "✓ " : "") + r[1]);
@@ -2272,7 +2375,12 @@ public class MainActivity extends Activity {
             public boolean onMenuItemClick(MenuItem it) {
                 int id = it.getItemId();
                 if (id == 1000) {
-                    switchToScratch();
+                    if (sp.getString("uri", null) == null && editor.getText().length() == 0) return true;
+                    confirmLeave(new Runnable() {
+                        public void run() {
+                            newDraft();
+                        }
+                    });
                 } else if (id == 3000) {
                     confirmClearRecent();
                 } else if (id >= 2000 && id < 3000) {
@@ -2289,14 +2397,9 @@ public class MainActivity extends Activity {
     }
 
     void confirmClearRecent() {
-        String msg = t("Очистить список недавних файлов? Сами файлы и их содержимое не удаляются, но приложение забудет пути к ним, а текущий текст перестанет быть привязан к файлу.",
-                "Clear the recent files list? The files themselves are not deleted, but the app will forget their paths and the current text will no longer be linked to a file.");
-        if (sp.getString("uri", null) != null && scratchExists()) {
-            msg += "\n\n" + t("Несохранённый черновик будет заменён текущим текстом.",
-                    "The unsaved draft will be replaced by the current text.");
-        }
         new AlertDialog.Builder(this)
-                .setMessage(msg)
+                .setMessage(t("Очистить список недавних файлов? Сами файлы и их содержимое не удаляются, но приложение забудет пути к ним, а текущий текст перестанет быть привязан к файлу.",
+                        "Clear the recent files list? The files themselves are not deleted, but the app will forget their paths and the current text will no longer be linked to a file."))
                 .setPositiveButton(t("Очистить", "Clear"), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { clearRecent(); }
                 })
@@ -2304,15 +2407,67 @@ public class MainActivity extends Activity {
     }
 
     void clearRecent() {
-        if (sp.getString("uri", null) != null) commitCurrent();
         for (String[] r : recent) releasePerm(r[0]);
         recent.clear();
         saveRecent();
         sp.edit().remove("uri").remove("lastBase").apply();
         lastBase = "note";
-        baseline = null;
-        deleteScratch();
         toast(t("Список недавних файлов очищен", "Recent files list cleared"));
+    }
+
+    // ------------------------------------------------------------ undo / redo
+
+    void pushUndo(String text, int a, int b) {
+        undoStack.add(new Snap(text, Math.max(0, a), Math.max(0, b)));
+        histChars += text.length();
+        while (undoStack.size() > MAX_UNDO || histChars > MAX_UNDO_CHARS) {
+            if (undoStack.isEmpty()) break;
+            histChars -= undoStack.remove(0).t.length();
+        }
+    }
+
+    void clearHistory() {
+        undoStack.clear();
+        redoStack.clear();
+        histChars = 0;
+        lastEditT = 0;
+    }
+
+    void applySnap(Snap sn) {
+        inUndo = true;
+        mS = -1;
+        mE = -1;
+        findPos = -1;
+        setEditorText(sn.t);
+        int n = editor.getText().length();
+        editor.setSelection(Math.min(sn.a, n), Math.min(sn.b, n));
+        inUndo = false;
+        lastEditT = 0;
+    }
+
+    void undo() {
+        if (undoStack.isEmpty()) {
+            toast(t("Нечего отменять", "Nothing to undo"));
+            return;
+        }
+        Snap prev = undoStack.remove(undoStack.size() - 1);
+        histChars -= prev.t.length();
+        redoStack.add(new Snap(editor.getText().toString(), Math.max(0, editor.getSelectionStart()),
+                Math.max(0, editor.getSelectionEnd())));
+        while (redoStack.size() > MAX_UNDO) redoStack.remove(0);
+        applySnap(prev);
+    }
+
+    void redo() {
+        if (redoStack.isEmpty()) {
+            toast(t("Нечего повторять", "Nothing to redo"));
+            return;
+        }
+        Snap next = redoStack.remove(redoStack.size() - 1);
+        undoStack.add(new Snap(editor.getText().toString(), Math.max(0, editor.getSelectionStart()),
+                Math.max(0, editor.getSelectionEnd())));
+        histChars += undoStack.get(undoStack.size() - 1).t.length();
+        applySnap(next);
     }
 
     // ------------------------------------------------------------ icon button

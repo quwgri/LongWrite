@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Тема только для полей ввода при выключенном мигании: системный курсор делается невидимым,
+         а вместо него рисуется собственный ровный курсор. -->
+    <style name="SteadyCursor">
+        <item name="android:textCursorDrawable">@drawable/cursor_none</item>
+    </style>
+</resources>
