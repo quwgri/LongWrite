@@ -142,6 +142,7 @@ public class MainActivity extends Activity {
     View scrim;
 
     int shift = 0, layer = 0;
+    boolean autoOff = false;
     long lastShift = 0, lastTouchMs = 0;
     int mS = -1, mE = -1;
     int findPos = -1;
@@ -530,6 +531,7 @@ public class MainActivity extends Activity {
                 if (fs) fsTouch(e);
                 if (a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_UP) lastTouchMs = System.currentTimeMillis();
                 if (a == MotionEvent.ACTION_UP) {
+                    autoOff = false;
                     handler.postDelayed(new Runnable() { public void run() { refreshKeys(); } }, 80);
                 }
                 return false;
@@ -1085,6 +1087,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ text operations
 
     void insert(String s) {
+        autoOff = false;
         EditText t = target != null ? target : editor;
         Editable e = t.getText();
         int a = Math.max(0, t.getSelectionStart()), b = Math.max(0, t.getSelectionEnd());
@@ -1094,6 +1097,7 @@ public class MainActivity extends Activity {
     }
 
     void backspace() {
+        autoOff = false;
         EditText t = target != null ? target : editor;
         Editable e = t.getText();
         int a = Math.max(0, t.getSelectionStart()), b = Math.max(0, t.getSelectionEnd());
@@ -1163,13 +1167,23 @@ public class MainActivity extends Activity {
     }
 
     boolean isUp() {
-        return shift > 0 || (autocap && sentenceStart());
+        return shift > 0 || (autocap && !autoOff && sentenceStart());
     }
 
     void doShift() {
         long n = System.currentTimeMillis();
-        if (n - lastShift < 350) shift = 2;
-        else shift = shift != 0 ? 0 : 1;
+        if (n - lastShift < 350) {
+            shift = 2;
+            autoOff = false;
+        } else if (shift != 0) {
+            shift = 0;
+        } else if (autoOff) {
+            autoOff = false;
+        } else if (autocap && sentenceStart()) {
+            autoOff = true;
+        } else {
+            shift = 1;
+        }
         lastShift = n;
         refreshKeys();
     }
