@@ -757,7 +757,7 @@ public class MainActivity extends Activity {
         addSeek(p, t("Зазор", "Key gap"), 1, 10, gap, new IntSetter() { public void set(int v) { gap = v; } });
         addSeek(p, t("Отступ от края", "Edge margin"), 0, 40, edge, new IntSetter() { public void set(int v) { edge = v; } });
         addSeek(p, t("Положение по высоте, %", "Vertical position, %"), 0, 100, vpos, new IntSetter() { public void set(int v) { vpos = v; } });
-        addSeek(p, t("Шрифт в окне", "Editor font size"), 14, 40, tfs, new IntSetter() { public void set(int v) { tfs = v; } });
+        addSeek(p, t("Шрифт в окне", "Editor font size"), 8, 40, tfs, new IntSetter() { public void set(int v) { tfs = v; } });
         addSeek(p, t("Насыщенность шрифта (400 = обычный)", "Font weight (400 = normal)"), 200, 700, fontW, new IntSetter() { public void set(int v) { fontW = v; } });
         addSeek(p, t("Яркость текста, %", "Text brightness, %"), 30, 100, tb, new IntSetter() { public void set(int v) { tb = v; } });
         addSeek(p, t("Отступ между абзацами, dp", "Paragraph spacing, dp"), 0, 24, paraDp, new IntSetter() { public void set(int v) { paraDp = v; paraDirty = true; } });
